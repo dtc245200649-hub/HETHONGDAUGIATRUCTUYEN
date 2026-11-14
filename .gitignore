@@ -1,0 +1,18 @@
+# .NET build artifacts
+**/bin/
+**/obj/
+**/TestResults/
+*.user
+*.suo
+*.cache
+.vs/
+.vscode/
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# OS files
+Thumbs.db
+.DS_Store
