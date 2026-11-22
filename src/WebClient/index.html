@@ -1,0 +1,475 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AutoBid Topic 10 - Hệ Thống Đấu Giá Trực Tuyến</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/microsoft-signalr/8.0.7/signalr.min.js"></script>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --panel: #1e293b;
+      --panel-alt: #263349;
+      --border: #334155;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --green: #22c55e;
+      --amber: #f59e0b;
+      --red: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    header {
+      background: #020617;
+      border-bottom: 1px solid var(--border);
+      padding: 16px 24px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 16px;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .brand h1 { margin: 0; font-size: 20px; color: var(--accent); }
+    .brand p { margin: 2px 0 0; font-size: 13px; color: var(--muted); }
+    .controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    label { font-size: 12px; color: var(--muted); display: block; margin-bottom: 4px; }
+    input, textarea, select {
+      background: #0f172a;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 8px 10px;
+      font-size: 14px;
+    }
+    button {
+      background: var(--accent);
+      color: #020617;
+      border: none;
+      border-radius: 6px;
+      padding: 9px 14px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button:hover { opacity: 0.92; }
+    button.secondary { background: var(--panel-alt); color: var(--text); border: 1px solid var(--border); }
+    button.danger { background: var(--red); color: #fff; }
+    button.success { background: var(--green); color: #052e16; }
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .badge-open { background: rgba(34,197,94,0.18); color: var(--green); }
+    .badge-finished { background: rgba(56,189,248,0.18); color: var(--accent); }
+    .badge-warn { background: rgba(245,158,11,0.18); color: var(--amber); }
+    .badge-off { background: rgba(239,68,68,0.18); color: var(--red); }
+    main {
+      max-width: 1280px;
+      margin: 24px auto;
+      padding: 0 20px;
+      display: grid;
+      grid-template-columns: 360px 1fr;
+      gap: 20px;
+    }
+    @media (max-width: 960px) { main { grid-template-columns: 1fr; } }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px;
+      margin-bottom: 16px;
+    }
+    .card h2 { margin: 0 0 12px; font-size: 16px; }
+    .auction-item {
+      border: 1px solid var(--border);
+      background: var(--panel-alt);
+      border-radius: 8px;
+      padding: 12px;
+      margin-bottom: 10px;
+      cursor: pointer;
+    }
+    .auction-item.active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+    .price { font-size: 22px; font-weight: 700; color: var(--green); }
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .log-box {
+      max-height: 220px;
+      overflow-y: auto;
+      background: #020617;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px;
+      font-family: ui-monospace, Consolas, monospace;
+      font-size: 12px;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { text-align: left; padding: 8px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 600; }
+    .row-flex { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <h1>Đề Tài 10 — Hệ Thống Đấu Giá Trực Tuyến</h1>
+      <p>Auction API + gRPC Bid Validation + RabbitMQ + SignalR Hub + Audit Worker</p>
+    </div>
+    <div class="controls">
+      <div>
+        <label>Tên người dùng (Bidder)</label>
+        <input id="bidderName" value="bidder_an" />
+      </div>
+      <div>
+        <label>Auction API URL</label>
+        <input id="apiBaseUrl" value="http://localhost:5101" />
+      </div>
+      <div>
+        <label>Auction Hub URL (SignalR)</label>
+        <input id="hubBaseUrl" value="http://localhost:5103/hubs/auction" />
+      </div>
+      <div>
+        <label>Trạng thái SignalR</label>
+        <span id="signalrStatus" class="badge badge-off">Chưa kết nối</span>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section>
+      <div class="card">
+        <div class="row-flex" style="justify-content: space-between; margin-bottom: 10px;">
+          <h2 style="margin:0;">Danh sách phiên đấu giá</h2>
+          <button class="secondary" onclick="loadAuctions()">Làm mới</button>
+        </div>
+        <div id="auctionList">Đang tải...</div>
+      </div>
+
+      <div class="card">
+        <h2>Tạo phiên đấu giá mới</h2>
+        <div style="display: grid; gap: 10px;">
+          <div>
+            <label>Tên sản phẩm</label>
+            <input id="newProduct" style="width:100%" placeholder="VD: iPad Pro M4 13 inch" />
+          </div>
+          <div>
+            <label>Mô tả</label>
+            <textarea id="newDesc" rows="2" style="width:100%" placeholder="Tình trạng sản phẩm..."></textarea>
+          </div>
+          <div class="grid-2">
+            <div>
+              <label>Giá khởi điểm (VNĐ)</label>
+              <input id="newStartPrice" type="number" style="width:100%" value="1000000" />
+            </div>
+            <div>
+              <label>Bước giá tối thiểu</label>
+              <input id="newMinIncrement" type="number" style="width:100%" value="100000" />
+            </div>
+          </div>
+          <div class="grid-2">
+            <div>
+              <label>Giá sàn (Reserve)</label>
+              <input id="newReservePrice" type="number" style="width:100%" value="1200000" />
+            </div>
+            <div>
+              <label>Thời lượng (phút)</label>
+              <input id="newDurationMinutes" type="number" style="width:100%" value="15" />
+            </div>
+          </div>
+          <button onclick="createAuction()">Tạo phiên đấu giá (POST /auctions)</button>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <div class="card" id="detailCard">
+        <p style="color: var(--muted);">Chọn một phiên đấu giá bên trái để theo dõi realtime và đặt giá.</p>
+      </div>
+
+      <div class="card">
+        <h2>Lịch sử trả giá (GET /auctions/{id}/bids)</h2>
+        <table>
+          <thead>
+            <tr>
+              <th>Người trả giá</th>
+              <th>Số tiền</th>
+              <th>Trạng thái</th>
+              <th>Thời gian</th>
+            </tr>
+          </thead>
+          <tbody id="bidHistoryBody">
+            <tr><td colspan="4" style="color: var(--muted);">Chưa có dữ liệu</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="card">
+        <h2>Nhật ký Realtime &amp; Audit (SignalR + RabbitMQ)</h2>
+        <div id="eventLog" class="log-box"></div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    let selectedAuctionId = null;
+    let hubConnection = null;
+    let joinedAuctionId = null;
+
+    const fmtMoney = (v) => Number(v || 0).toLocaleString('vi-VN') + ' ₫';
+    const fmtDate = (iso) => iso ? new Date(iso).toLocaleString('vi-VN') : '-';
+
+    function logEvent(msg) {
+      const box = document.getElementById('eventLog');
+      const time = new Date().toLocaleTimeString('vi-VN');
+      box.innerHTML = `<div>[${time}] ${msg}</div>` + box.innerHTML;
+    }
+
+    function apiUrl(path) {
+      return document.getElementById('apiBaseUrl').value.replace(/\/$/, '') + path;
+    }
+
+    async function ensureHubConnected() {
+      const url = document.getElementById('hubBaseUrl').value.trim();
+      if (hubConnection && hubConnection.state === signalR.HubConnectionState.Connected) {
+        return hubConnection;
+      }
+
+      const statusEl = document.getElementById('signalrStatus');
+      hubConnection = new signalR.HubConnectionBuilder()
+        .withUrl(url)
+        .withAutomaticReconnect()
+        .build();
+
+      hubConnection.on('JoinedAuction', (data) => {
+        logEvent(`SignalR: Đã tham gia theo dõi phiên ${data.auctionId}`);
+      });
+
+      hubConnection.on('LeftAuction', (data) => {
+        logEvent(`SignalR: Đã rời phiên ${data.auctionId}`);
+      });
+
+      hubConnection.on('BidAccepted', (evt) => {
+        logEvent(`<span style="color:#22c55e">BidAccepted:</span> <b>${evt.bidder}</b> trả <b>${fmtMoney(evt.amount)}</b> cho "${evt.productName}"`);
+        if (selectedAuctionId === evt.auctionId) {
+          selectAuction(evt.auctionId, false);
+        }
+        loadAuctions();
+      });
+
+      hubConnection.on('AuctionEnded', (evt) => {
+        logEvent(`<span style="color:#38bdf8">AuctionEnded:</span> Phiên "${evt.productName}" kết thúc (${evt.finalStatus}). Người thắng: <b>${evt.winner || 'Không có'}</b>`);
+        if (selectedAuctionId === evt.auctionId) {
+          selectAuction(evt.auctionId, false);
+        }
+        loadAuctions();
+      });
+
+      hubConnection.onreconnecting(() => {
+        statusEl.textContent = 'Đang kết nối lại...';
+        statusEl.className = 'badge badge-warn';
+      });
+      hubConnection.onreconnected(() => {
+        statusEl.textContent = 'Đã kết nối';
+        statusEl.className = 'badge badge-open';
+        if (joinedAuctionId) hubConnection.invoke('JoinAuction', joinedAuctionId);
+      });
+
+      await hubConnection.start();
+      statusEl.textContent = 'Đã kết nối';
+      statusEl.className = 'badge badge-open';
+      return hubConnection;
+    }
+
+    async function loadAuctions() {
+      try {
+        const res = await fetch(apiUrl('/auctions'));
+        const auctions = await res.json();
+        const container = document.getElementById('auctionList');
+        if (!auctions.length) {
+          container.innerHTML = '<p style="color:var(--muted)">Chưa có phiên đấu giá nào.</p>';
+          return;
+        }
+        container.innerHTML = auctions.map(a => `
+          <div class="auction-item ${a.id === selectedAuctionId ? 'active' : ''}" onclick="selectAuction('${a.id}', true)">
+            <div class="row-flex" style="justify-content:space-between;">
+              <strong>${a.productName}</strong>
+              <span class="badge ${a.status === 'Open' ? 'badge-open' : 'badge-finished'}">${a.status}</span>
+            </div>
+            <div style="margin:6px 0;" class="price">${fmtMoney(a.currentPrice)}</div>
+            <div style="font-size:12px;color:var(--muted);">
+              Người giữ giá: ${a.currentHighestBidder || 'Chưa có'} • Lượt trả: ${a.bidCount}
+            </div>
+          </div>
+        `).join('');
+      } catch (err) {
+        logEvent(`<span style="color:#ef4444">Lỗi tải danh sách phiên: ${err.message}</span>`);
+      }
+    }
+
+    async function selectAuction(id, joinSignalR = true) {
+      selectedAuctionId = id;
+      try {
+        const [auctionRes, bidsRes] = await Promise.all([
+          fetch(apiUrl(`/auctions/${id}`)),
+          fetch(apiUrl(`/auctions/${id}/bids`))
+        ]);
+        const auction = await auctionRes.json();
+        const bids = bidsRes.ok ? await bidsRes.json() : [];
+
+        renderDetail(auction);
+        renderBids(bids);
+
+        if (joinSignalR) {
+          try {
+            const hub = await ensureHubConnected();
+            if (joinedAuctionId && joinedAuctionId !== id) {
+              await hub.invoke('LeaveAuction', joinedAuctionId);
+            }
+            await hub.invoke('JoinAuction', id);
+            joinedAuctionId = id;
+          } catch (hubErr) {
+            logEvent(`<span style="color:#f59e0b">Không kết nối được SignalR Hub: ${hubErr.message}</span>`);
+          }
+        }
+        loadAuctions();
+      } catch (err) {
+        logEvent(`<span style="color:#ef4444">Lỗi tải chi tiết phiên: ${err.message}</span>`);
+      }
+    }
+
+    function renderDetail(a) {
+      const nextMinBid = a.bidCount === 0 ? a.startingPrice : (a.currentPrice + a.minIncrement);
+      const isOpen = a.status === 'Open';
+      document.getElementById('detailCard').innerHTML = `
+        <div class="row-flex" style="justify-content:space-between;">
+          <div>
+            <h2 style="margin:0;font-size:20px;">${a.productName}</h2>
+            <p style="margin:4px 0;color:var(--muted);font-size:13px;">ID: ${a.id} • Người bán: <b>${a.seller}</b></p>
+          </div>
+          <span class="badge ${isOpen ? 'badge-open' : 'badge-finished'}">${a.status}</span>
+        </div>
+        <p>${a.description || ''}</p>
+        <div class="grid-2" style="margin:12px 0;">
+          <div class="card" style="margin:0;background:var(--panel-alt);">
+            <div style="font-size:12px;color:var(--muted);">Giá hiện tại</div>
+            <div class="price">${fmtMoney(a.currentPrice)}</div>
+            <div style="font-size:12px;color:var(--muted);">Người giữ giá: <b>${a.currentHighestBidder || 'Chưa có'}</b></div>
+          </div>
+          <div class="card" style="margin:0;background:var(--panel-alt);">
+            <div style="font-size:12px;color:var(--muted);">Thời gian phiên</div>
+            <div style="font-size:13px;">Bắt đầu: ${fmtDate(a.startTime)}</div>
+            <div style="font-size:13px;">Kết thúc: ${fmtDate(a.endTime)}</div>
+            <div style="font-size:12px;color:var(--muted);">Bước giá tối thiểu: ${fmtMoney(a.minIncrement)}</div>
+          </div>
+        </div>
+        ${isOpen ? `
+          <div class="row-flex" style="margin-top:12px;">
+            <input id="bidAmountInput" type="number" value="${nextMinBid}" style="flex:1;min-width:180px;" />
+            <button class="success" onclick="placeBid('${a.id}')">Gửi mức giá mới (POST /bids)</button>
+            <button class="danger" onclick="closeAuction('${a.id}')">Chốt phiên ngay</button>
+          </div>
+        ` : `
+          <div class="card" style="margin-top:12px;background:#052e16;border-color:var(--green);">
+            <strong>Kết quả phiên đấu giá:</strong>
+            Trạng thái: <b>${a.status}</b> • Người thắng: <b>${a.winner || 'Không có'}</b> • Giá thắng: <b>${a.winningAmount ? fmtMoney(a.winningAmount) : '-'}</b>
+          </div>
+        `}
+      `;
+    }
+
+    function renderBids(bids) {
+      const tbody = document.getElementById('bidHistoryBody');
+      if (!bids.length) {
+        tbody.innerHTML = '<tr><td colspan="4" style="color:var(--muted)">Chưa có lượt trả giá nào.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = bids.map(b => `
+        <tr>
+          <td><b>${b.bidder}</b></td>
+          <td style="color:var(--green);font-weight:600;">${fmtMoney(b.amount)}</td>
+          <td><span class="badge badge-open">${b.status}</span></td>
+          <td>${fmtDate(b.bidTime)}</td>
+        </tr>
+      `).join('');
+    }
+
+    async function createAuction() {
+      const seller = document.getElementById('bidderName').value.trim() || 'seller_demo';
+      const productName = document.getElementById('newProduct').value.trim();
+      const description = document.getElementById('newDesc').value.trim();
+      const startingPrice = Number(document.getElementById('newStartPrice').value);
+      const minIncrement = Number(document.getElementById('newMinIncrement').value);
+      const reservePrice = Number(document.getElementById('newReservePrice').value);
+      const durationMin = Number(document.getElementById('newDurationMinutes').value || 15);
+
+      if (!productName) return alert('Vui lòng nhập tên sản phẩm');
+      const now = new Date();
+      const endTime = new Date(now.getTime() + durationMin * 60000);
+
+      const res = await fetch(apiUrl('/auctions'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          productName,
+          description,
+          seller,
+          startingPrice,
+          reservePrice,
+          minIncrement,
+          startTime: now.toISOString(),
+          endTime: endTime.toISOString()
+        })
+      });
+      const data = await res.json();
+      if (!res.ok) return alert(data.message || 'Tạo phiên thất bại');
+      logEvent(`Đã tạo phiên mới: <b>${data.productName}</b>`);
+      document.getElementById('newProduct').value = '';
+      await loadAuctions();
+      await selectAuction(data.id, true);
+    }
+
+    async function placeBid(auctionId) {
+      const bidder = document.getElementById('bidderName').value.trim();
+      const amount = Number(document.getElementById('bidAmountInput').value);
+      if (!bidder) return alert('Vui lòng nhập tên người trả giá ở góc trên!');
+
+      const idempotencyKey = (window.crypto && crypto.randomUUID)
+        ? crypto.randomUUID()
+        : `bid-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+
+      const res = await fetch(apiUrl(`/auctions/${auctionId}/bids`), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Idempotency-Key': idempotencyKey
+        },
+        body: JSON.stringify({ bidder, amount })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        logEvent(`<span style="color:#ef4444">Trả giá bị từ chối (${data.code || data.errorCode || res.status}):</span> ${data.message}`);
+        return alert(data.message || 'Trả giá không hợp lệ');
+      }
+      logEvent(`Gửi trả giá thành công: ${fmtMoney(data.amount)} bởi ${data.bidder}`);
+      await selectAuction(auctionId, false);
+    }
+
+    async function closeAuction(auctionId) {
+      const res = await fetch(apiUrl(`/auctions/${auctionId}/close`), { method: 'POST' });
+      const data = await res.json();
+      if (!res.ok) return alert(data.message || 'Không thể đóng phiên');
+      await selectAuction(auctionId, false);
+      await loadAuctions();
+    }
+
+    loadAuctions();
+  </script>
+</body>
+</html>
