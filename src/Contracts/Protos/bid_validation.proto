@@ -1,0 +1,22 @@
+syntax = "proto3";
+
+option csharp_namespace = "Contracts.Grpc";
+
+package bidvalidation;
+
+service BidValidationGrpc {
+  rpc ValidateBid (ValidateBidRequest) returns (ValidateBidResponse);
+}
+
+message ValidateBidRequest {
+  string auction_id = 1;
+  string bidder = 2;
+  string amount = 3;
+}
+
+message ValidateBidResponse {
+  bool is_valid = 1;
+  string error_code = 2;
+  string message = 3;
+  string minimum_required_amount = 4;
+}
