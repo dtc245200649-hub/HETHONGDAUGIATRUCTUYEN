@@ -1,0 +1,110 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgrespw
+      POSTGRES_DB: AuctionDb
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d AuctionDb"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  rabbitmq:
+    image: rabbitmq:3-management-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: guest
+      RABBITMQ_DEFAULT_PASS: guest
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  bid-validation-svc:
+    build:
+      context: .
+      dockerfile: src/BidValidationService/Dockerfile
+    environment:
+      DatabaseProvider: Postgres
+      ConnectionStrings__DefaultConnection: Host=postgres;Port=5432;Database=AuctionDb;Username=postgres;Password=postgrespw
+      Kestrel__EndpointDefaults__Protocols: Http2
+    ports:
+      - "5102:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  auction-api:
+    build:
+      context: .
+      dockerfile: src/AuctionApi/Dockerfile
+    environment:
+      DatabaseProvider: Postgres
+      ConnectionStrings__DefaultConnection: Host=postgres;Port=5432;Database=AuctionDb;Username=postgres;Password=postgrespw
+      RabbitMq__Host: rabbitmq
+      RabbitMq__Username: guest
+      RabbitMq__Password: guest
+      GrpcSettings__BidValidationUrl: http://bid-validation-svc:8080
+      PersistBidHistoryDirectly: "false"
+      EnableAuctionClosingWorker: "true"
+    ports:
+      - "5101:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      bid-validation-svc:
+        condition: service_started
+
+  auction-hub:
+    build:
+      context: .
+      dockerfile: src/AuctionHub/Dockerfile
+    environment:
+      RabbitMq__Host: rabbitmq
+      RabbitMq__Username: guest
+      RabbitMq__Password: guest
+    ports:
+      - "5103:8080"
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+
+  audit-worker:
+    build:
+      context: .
+      dockerfile: src/AuditWorker/Dockerfile
+    environment:
+      DatabaseProvider: Postgres
+      ConnectionStrings__DefaultConnection: Host=postgres;Port=5432;Database=AuctionDb;Username=postgres;Password=postgrespw
+      RabbitMq__Host: rabbitmq
+      RabbitMq__Username: guest
+      RabbitMq__Password: guest
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
+  web-client:
+    build:
+      context: .
+      dockerfile: src/WebClient/Dockerfile
+    ports:
+      - "3000:80"
+    depends_on:
+      - auction-api
+      - auction-hub
+
+volumes:
+  pgdata:
